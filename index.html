@@ -1,0 +1,367 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tank Game Prototype</title>
+  <style>
+    :root {
+      --sky: #9dd9ff;
+      --ground: #6bb16f;
+      --mountain: #7e8da1;
+      --tree-trunk: #6b4f2a;
+      --tree-leaf: #2f8440;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(160deg, #eef7ff 0%, #cfe9ff 100%);
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      color: #143047;
+    }
+
+    .wrap {
+      display: grid;
+      gap: 12px;
+      text-align: center;
+    }
+
+    canvas {
+      width: 800px;
+      height: 600px;
+      border: 2px solid #111;
+      background: #ddd;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 120px);
+    }
+
+    .hint {
+      font-size: 14px;
+      opacity: 0.85;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>2D Tank Game</h1>
+    <canvas id="gameCanvas" width="800" height="600"></canvas>
+    <div class="hint">W/A/S/D Move | Space Shoot | R Restart</div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const TANK_SIZE = 40;
+    const TANK_SPEED = 5;
+    const BULLET_SPEED = 8;
+
+    let tankX = 100;
+    let tankY = 100;
+    let keys = { w: false, a: false, s: false, d: false };
+    let bullets = [];
+
+    let score = 0;
+    let message = "Destroy targets!";
+    let messageTimer = 120;
+
+    const enemy = {
+      x: 650,
+      y: 120,
+      w: 44,
+      h: 44,
+      alive: true,
+      respawnFrames: 0,
+      hitFlashFrames: 0
+    };
+
+    const particles = [];
+
+    function clamp(value, min, max) {
+      return Math.max(min, Math.min(max, value));
+    }
+
+    function randomInRange(min, max) {
+      return Math.random() * (max - min) + min;
+    }
+
+    function drawLandscape() {
+      ctx.fillStyle = "#9dd9ff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.fillStyle = "#7e8da1";
+      ctx.beginPath();
+      ctx.moveTo(0, 360);
+      ctx.lineTo(120, 210);
+      ctx.lineTo(250, 360);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(170, 360);
+      ctx.lineTo(360, 170);
+      ctx.lineTo(540, 360);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(460, 360);
+      ctx.lineTo(640, 220);
+      ctx.lineTo(800, 360);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#6bb16f";
+      ctx.fillRect(0, 360, canvas.width, 240);
+
+      for (let i = 0; i < 6; i += 1) {
+        const tx = 80 + i * 120;
+        ctx.fillStyle = "#6b4f2a";
+        ctx.fillRect(tx, 330, 12, 45);
+        ctx.fillStyle = "#2f8440";
+        ctx.beginPath();
+        ctx.arc(tx + 6, 318, 20, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawTank(x, y) {
+      const left = x - TANK_SIZE / 2;
+      const top = y - TANK_SIZE / 2;
+
+      ctx.fillStyle = "#2b8f41";
+      ctx.fillRect(left, top + 10, 40, 20);
+
+      ctx.fillStyle = "#1e5e2f";
+      ctx.fillRect(left + 5, top, 30, 12);
+
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(left + 35, top + 6);
+      ctx.lineTo(left + 55, top + 6);
+      ctx.stroke();
+
+      ctx.lineWidth = 1;
+    }
+
+    function drawEnemy() {
+      if (!enemy.alive) {
+        return;
+      }
+
+      ctx.save();
+      if (enemy.hitFlashFrames > 0) {
+        ctx.globalAlpha = 0.55;
+      }
+
+      ctx.fillStyle = "#bb2f2f";
+      ctx.fillRect(enemy.x - enemy.w / 2, enemy.y - enemy.h / 2, enemy.w, enemy.h);
+
+      ctx.fillStyle = "#7f1919";
+      ctx.fillRect(enemy.x - 16, enemy.y - 18, 32, 14);
+
+      ctx.strokeStyle = "#200";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(enemy.x + 16, enemy.y - 11);
+      ctx.lineTo(enemy.x + 40, enemy.y - 11);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBullets() {
+      for (const bullet of bullets) {
+        ctx.fillStyle = "#ffea00";
+        ctx.beginPath();
+        ctx.arc(bullet.x, bullet.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function spawnExplosion(x, y) {
+      for (let i = 0; i < 18; i += 1) {
+        particles.push({
+          x,
+          y,
+          vx: randomInRange(-2.8, 2.8),
+          vy: randomInRange(-2.8, 2.8),
+          life: randomInRange(20, 36),
+          maxLife: 36
+        });
+      }
+    }
+
+    function drawParticles() {
+      for (const p of particles) {
+        const alpha = clamp(p.life / p.maxLife, 0, 1);
+        ctx.fillStyle = `rgba(255, 140, 0, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    function drawHud() {
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(10, 10, 210, 70);
+
+      ctx.fillStyle = "#fff";
+      ctx.font = "18px Segoe UI";
+      ctx.fillText(`Score: ${score}`, 20, 38);
+      ctx.font = "14px Segoe UI";
+      if (messageTimer > 0) {
+        ctx.fillText(message, 20, 62);
+      }
+    }
+
+    function updateParticles() {
+      for (let i = particles.length - 1; i >= 0; i -= 1) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= 1;
+        p.vx *= 0.985;
+        p.vy *= 0.985;
+        if (p.life <= 0) {
+          particles.splice(i, 1);
+        }
+      }
+    }
+
+    function updateEnemyState() {
+      if (enemy.hitFlashFrames > 0) {
+        enemy.hitFlashFrames -= 1;
+      }
+
+      if (!enemy.alive) {
+        enemy.respawnFrames -= 1;
+        if (enemy.respawnFrames <= 0) {
+          enemy.alive = true;
+          enemy.x = randomInRange(480, 760);
+          enemy.y = randomInRange(90, 330);
+          message = "New target spawned";
+          messageTimer = 80;
+        }
+      }
+    }
+
+    function updateGame() {
+      if (keys.w) tankY -= TANK_SPEED;
+      if (keys.s) tankY += TANK_SPEED;
+      if (keys.a) tankX -= TANK_SPEED;
+      if (keys.d) tankX += TANK_SPEED;
+
+      // Exercise bug fix: keep the 40x40 tank fully inside 800x600 canvas.
+      tankX = clamp(tankX, TANK_SIZE / 2, canvas.width - TANK_SIZE / 2);
+      tankY = clamp(tankY, TANK_SIZE / 2, canvas.height - TANK_SIZE / 2);
+
+      for (let i = bullets.length - 1; i >= 0; i -= 1) {
+        const b = bullets[i];
+        b.x += b.velocityX;
+        b.y += b.velocityY;
+
+        const offscreen = b.x < 0 || b.x > canvas.width || b.y < 0 || b.y > canvas.height;
+        if (offscreen) {
+          bullets.splice(i, 1);
+          continue;
+        }
+
+        if (enemy.alive) {
+          const left = enemy.x - enemy.w / 2;
+          const right = enemy.x + enemy.w / 2;
+          const top = enemy.y - enemy.h / 2;
+          const bottom = enemy.y + enemy.h / 2;
+
+          const hit = b.x >= left && b.x <= right && b.y >= top && b.y <= bottom;
+          if (hit) {
+            bullets.splice(i, 1);
+            enemy.alive = false;
+            enemy.respawnFrames = 90;
+            enemy.hitFlashFrames = 8;
+            score += 1;
+            message = "Target destroyed";
+            messageTimer = 70;
+            spawnExplosion(enemy.x, enemy.y);
+          }
+        }
+      }
+
+      updateParticles();
+      updateEnemyState();
+
+      if (messageTimer > 0) {
+        messageTimer -= 1;
+      }
+    }
+
+    function render() {
+      drawLandscape();
+      drawTank(tankX, tankY);
+      drawEnemy();
+      drawBullets();
+      drawParticles();
+      drawHud();
+    }
+
+    function gameLoop() {
+      updateGame();
+      render();
+      requestAnimationFrame(gameLoop);
+    }
+
+    function shoot() {
+      bullets.push({
+        x: tankX + 28,
+        y: tankY - 14,
+        velocityX: BULLET_SPEED,
+        velocityY: 0
+      });
+    }
+
+    function resetGame() {
+      tankX = 100;
+      tankY = 100;
+      bullets = [];
+      particles.length = 0;
+      score = 0;
+      enemy.alive = true;
+      enemy.x = 650;
+      enemy.y = 120;
+      enemy.respawnFrames = 0;
+      enemy.hitFlashFrames = 0;
+      message = "Game reset";
+      messageTimer = 80;
+    }
+
+    document.addEventListener("keydown", (event) => {
+      const key = event.key.toLowerCase();
+      if (key in keys) {
+        keys[key] = true;
+      }
+
+      if (event.code === "Space" && !event.repeat) {
+        event.preventDefault();
+        shoot();
+      }
+
+      if (key === "r") {
+        resetGame();
+      }
+    });
+
+    document.addEventListener("keyup", (event) => {
+      const key = event.key.toLowerCase();
+      if (key in keys) {
+        keys[key] = false;
+      }
+    });
+
+    gameLoop();
+  </script>
+</body>
+</html>
