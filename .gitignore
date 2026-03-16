@@ -15,3 +15,7 @@ Desktop.ini
 # Python cache (for local tooling only)
 __pycache__/
 *.pyc
+
+# Local extracted docs
+Cursor Tutorial 01.txt
+Exercise.txt
